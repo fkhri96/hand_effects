@@ -1,15 +1,5 @@
-"""
-Hand Effects  -  efek kamera berbasis gestur tangan (MediaPipe + OpenCV)
-
-  Love (jempol+telunjuk nyentuh / 2 tangan bentuk hati) = hujan hati imut
-  Jempol ke bawah                                       = hujan + petir
-  Metal (telunjuk + kelingking)                         = disko + laser
-
-Tombol:  f = layar penuh | +/- = ukuran | c = ganti kamera | s = rangka tangan
-         h = bantuan     | p = foto     | q = keluar
-"""
 import os
-os.environ["OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"] = "0"  # cegah layar hitam di MSMF
+os.environ["OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"] = "0"
 
 import math
 import random
@@ -24,45 +14,40 @@ mp_hands = mp.solutions.hands
 mp_selfie = mp.solutions.selfie_segmentation
 HAND_LINES = list(mp_hands.HAND_CONNECTIONS)
 
-# ------------------------------------------------------------ pengaturan ---
-DISPLAY_WIDTH = 700     # ukuran jendela (coba 1280 kalau mau lebih besar)
-PROCESS_WIDTH = 640     # lebar gambar untuk deteksi tangan (makin kecil makin ringan)
-MODEL_COMPLEXITY = 1    # 1 = lebih akurat untuk 2 tangan, 0 = lebih ringan
-HOLD_TIME = 0.10        # efek tetap aktif sebentar setelah gestur hilang
-MIN_FRAMES = 2          # gestur harus terbaca N frame berturut-turut (cegah salah deteksi)
+DISPLAY_WIDTH = 860
+PROCESS_WIDTH = 640
+MODEL_COMPLEXITY = 1
+HOLD_TIME = 0.14
+MIN_FRAMES = 2
 WIN = "Hand Effects"
 
-# --- pengaturan efek love (ubah di sini kalau mau lebih ramai / sepi) ---
-HEART_SPAWN_INTERVAL = 0.07   # detik antar semburan hati (makin besar = makin jarang)
-HEART_MAX_PARTICLES = 70      # batas total partikel love di layar
-
-# --- pengaturan efek disko ---
-DISCO_BEAT = 3.0              # ketukan per detik (strobo, equalizer, lampu)
+HEART_SPAWN_INTERVAL = 0.06
+HEART_MAX_PARTICLES = 90
+DISCO_BEAT = 3.0
 
 TIPS = [4, 8, 12, 16, 20]
 PIPS = [2, 6, 10, 14, 18]
 FINGER_NAMES = ["Jempol", "Telunjuk", "Tengah", "Manis", "Kelingking"]
 
-# warna (BGR)
 PINK = (205, 150, 255)
 SKY = (255, 205, 130)
 MAGENTA = (255, 90, 230)
 MINT = (190, 255, 200)
+FIRE_ORANGE = (60, 160, 255)
+ICE_CYAN = (255, 240, 140)
+GOLD = (80, 220, 255)
+VIOLET = (255, 110, 190)
 
-# ---------------------------------------------------------------- kamera ---
 BACKENDS = [("MSMF", cv2.CAP_MSMF), ("DSHOW", cv2.CAP_DSHOW), ("AUTO", cv2.CAP_ANY)]
 FORMATS = [None, "MJPG", "YUY2"]
 SIZES = [(640, 480), (1280, 720), (1920, 1080)]
-MAX_INDEX = 6  # cek kamera index 0 sampai 5
+MAX_INDEX = 6
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
-# ------------------------------------------------------- alat gambar umum ---
 def put_text(img, text, org, scale=0.5, color=(255, 255, 255), thick=1):
-    """Teks dengan tepi gelap supaya terbaca di latar apa pun."""
     x, y = int(org[0]), int(org[1])
-    # tepi digambar dengan ketebalan SAMA (geser 1 px) supaya jarak huruf tidak melebar
     for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
         cv2.putText(img, text, (x + dx, y + dy), FONT, scale, (20, 12, 24), thick, cv2.LINE_AA)
     cv2.putText(img, text, (x, y), FONT, scale, color, thick, cv2.LINE_AA)
@@ -77,7 +62,6 @@ def mix_color(a, b, t):
 
 
 def draw_alpha(frame, x0, y0, x1, y1, alpha, fn):
-    """Gambar lewat fn(patch, ox, oy) di area kecil lalu campur dengan alpha."""
     h, w = frame.shape[:2]
     x0, y0 = max(0, int(x0)), max(0, int(y0))
     x1, y1 = min(w, int(x1) + 1), min(h, int(y1) + 1)
@@ -102,7 +86,6 @@ def rounded_rect(img, x0, y0, x1, y1, r, color):
 
 
 def panel(frame, x0, y0, x1, y1, r=10, color=(28, 20, 32), alpha=0.55, border=None):
-    """Panel membulat semi-transparan."""
     def fn(p, ox, oy):
         if border is not None:
             rounded_rect(p, x0 + ox - 1, y0 + oy - 1, x1 + ox + 1, y1 + oy + 1, r + 1, border)
@@ -111,7 +94,6 @@ def panel(frame, x0, y0, x1, y1, r=10, color=(28, 20, 32), alpha=0.55, border=No
 
 
 def glow(img, sigma, scale=4):
-    """Blur murah (di resolusi kecil) untuk efek cahaya."""
     h, w = img.shape[:2]
     small = cv2.resize(img, (max(1, w // scale), max(1, h // scale)),
                        interpolation=cv2.INTER_AREA)
@@ -129,7 +111,6 @@ GLOW_SPRITE = _make_sprite()
 
 
 def add_glow(frame, cx, cy, radius, color, strength=1.0):
-    """Tambahkan bulatan cahaya lembut (additive) di titik tertentu."""
     radius = int(radius)
     if radius < 3 or strength <= 0.01:
         return
@@ -171,7 +152,6 @@ def fit_width(img, width):
 
 
 class Smoother:
-    """Haluskan posisi titik supaya hati tidak bergetar mengikuti noise deteksi."""
     def __init__(self, alpha=0.55, timeout=0.3):
         self.alpha, self.timeout, self.state = alpha, timeout, {}
 
@@ -184,9 +164,7 @@ class Smoother:
         return x, y
 
 
-# ---------------------------------------------------------- pilih kamera ---
 def open_cam(index, b, f, s):
-    """Buka kamera sesuai pilihan. Return cap atau None."""
     cap = cv2.VideoCapture(index, BACKENDS[b][1])
     if not cap.isOpened():
         cap.release()
@@ -196,7 +174,7 @@ def open_cam(index, b, f, s):
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, SIZES[s][0])
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, SIZES[s][1])
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # kurangi antrean frame
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return cap
 
 
@@ -207,16 +185,6 @@ def cfg_text(cfg):
 
 
 def select_camera(current=None):
-    """
-    Jendela pilih kamera dengan preview langsung.
-      n / p = kamera berikutnya / sebelumnya
-      b     = ganti backend (MSMF / DSHOW / AUTO)
-      f     = ganti format (default / MJPG / YUY2)
-      r     = ganti resolusi
-      ENTER = pakai kamera ini
-      q     = keluar
-    Return (cap, cfg) atau (None, None).
-    """
     index, b, f, s = current if current else (0, 0, 0, 0)
     win = "Pilih Kamera"
     cap = None
@@ -255,7 +223,7 @@ def select_camera(current=None):
         if cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
             key = ord("q")
 
-        if key in (13, 32):  # ENTER / SPASI
+        if key in (13, 32):
             if cap is not None and frame is not None:
                 cv2.destroyWindow(win)
                 cv2.waitKey(1)
@@ -282,7 +250,6 @@ def select_camera(current=None):
             need_open = True
 
 
-# ---------------------------------------------------------------- deteksi ---
 def dist(a, b):
     return math.hypot(a.x - b.x, a.y - b.y)
 
@@ -292,7 +259,6 @@ def hand_size(lm):
 
 
 def fingers_up(lm):
-    """List 5 boolean: [jempol, telunjuk, tengah, manis, kelingking]."""
     up = [dist(lm[4], lm[17]) > dist(lm[3], lm[17])]
     for tip, pip in zip(TIPS[1:], PIPS[1:]):
         up.append(dist(lm[tip], lm[0]) > dist(lm[pip], lm[0]))
@@ -300,7 +266,6 @@ def fingers_up(lm):
 
 
 def is_thumb_down(lm, up):
-    """Jempol ke bawah, 4 jari lain menekuk, jempol tidak menempel telunjuk."""
     size = hand_size(lm)
     others_folded = not any(up[1:])
     pointing_down = lm[4].y > lm[3].y > lm[2].y
@@ -311,18 +276,58 @@ def is_thumb_down(lm, up):
             and vertical and not_touching_index)
 
 
+def is_thumb_up(lm, up):
+    size = hand_size(lm)
+    others_folded = not any(up[1:])
+    pointing_up = lm[4].y < lm[3].y < lm[2].y
+    above_knuckle = lm[4].y < lm[5].y - 0.30 * size
+    vertical = abs(lm[4].y - lm[2].y) > 0.9 * abs(lm[4].x - lm[2].x)
+    return others_folded and pointing_up and above_knuckle and vertical
+
+
 def is_finger_heart(lm, up):
-    """Jempol & telunjuk saling menyentuh, 3 jari lain menekuk."""
     close = dist(lm[4], lm[8]) < 0.45 * hand_size(lm)
     return close and not (up[2] or up[3] or up[4])
+
+
+def is_ok_sign(lm, up):
+    close = dist(lm[4], lm[8]) < 0.38 * hand_size(lm)
+    return close and up[2] and up[3] and up[4]
 
 
 def is_rock(lm, up):
     return up[1] and up[4] and not up[2] and not up[3]
 
 
+def is_spiderman(lm, up):
+    return up[0] and up[1] and up[4] and not up[2] and not up[3]
+
+
+def is_peace(lm, up):
+    return up[1] and up[2] and not up[3] and not up[4] and not up[0]
+
+
+def is_three_claw(lm, up):
+    return up[1] and up[2] and up[3] and not up[4]
+
+
+def is_shaka(lm, up):
+    return up[0] and up[4] and not up[1] and not up[2] and not up[3]
+
+
+def is_point_up(lm, up):
+    return up[1] and not up[0] and not up[2] and not up[3] and not up[4]
+
+
+def is_open_palm(lm, up):
+    return all(up)
+
+
+def is_fist(lm, up):
+    return not any(up) and not is_thumb_down(lm, up) and not is_thumb_up(lm, up)
+
+
 def two_hand_heart(hands):
-    """Dua tangan membentuk hati: ujung jempol & telunjuk saling bertemu."""
     if len(hands) < 2:
         return None
     a, b = hands[0], hands[1]
@@ -334,14 +339,25 @@ def two_hand_heart(hands):
     return None
 
 
-# ------------------------------------------------------- efek: love imut ---
+def two_hand_kamehameha(hands):
+    if len(hands) < 2:
+        return None
+    a, b = hands[0], hands[1]
+    ref = (hand_size(a) + hand_size(b)) / 2
+    wrist_dist = dist(a[0], b[0])
+    palm_dist = dist(a[9], b[9])
+    if 0.6 * ref < palm_dist < 2.2 * ref and wrist_dist < 2.0 * ref:
+        if sum(fingers_up(a)) >= 4 and sum(fingers_up(b)) >= 4:
+            return (a[9].x + b[9].x) / 2, (a[9].y + b[9].y) / 2, palm_dist / ref
+    return None
+
+
 _t = np.linspace(0, 2 * math.pi, 48)
 HEART_UNIT = np.stack([
     16 * np.sin(_t) ** 3,
     -(13 * np.cos(_t) - 5 * np.cos(2 * _t) - 2 * np.cos(3 * _t) - np.cos(4 * _t)),
 ], axis=1) / 16.0
 
-# (warna isi, warna garis tepi) dalam BGR - warna pastel
 PALETTE = [
     ((203, 182, 255), (140, 100, 230)),
     ((180, 140, 255), (120, 70, 220)),
@@ -360,7 +376,6 @@ def ease_out_back(t):
 
 
 def draw_cute_heart(img, cx, cy, size, fill, outline, alpha=1.0, rot=0.0, face=True):
-    """Hati imut: warna bertingkat (3D), kilau, pipi merona, mata & senyum."""
     if size < 2 or alpha <= 0.01:
         return
     c, s = math.cos(rot), math.sin(rot)
@@ -377,12 +392,10 @@ def draw_cute_heart(img, cx, cy, size, fill, outline, alpha=1.0, rot=0.0, face=T
         X, Y = cx + ox, cy + oy
         pts = (base * size + (X, Y)).astype(np.int32)
         cv2.fillPoly(p, [pts], fill, cv2.LINE_AA)
-        # lapisan terang makin kecil, bergeser ke kiri-atas -> kesan menggembung
         for sc, shift, col in ((0.74, 0.07, light), (0.46, 0.13, lighter)):
             q = (base * size * sc + (X - size * shift, Y - size * shift)).astype(np.int32)
             cv2.fillPoly(p, [q], col, cv2.LINE_AA)
         cv2.polylines(p, [pts], True, outline, max(1, int(size / 9)), cv2.LINE_AA)
-        # kilau di kiri atas
         gx, gy = rot_pt(-size * 0.5, -size * 0.35)
         cv2.ellipse(p, (int(X + gx), int(Y + gy)),
                     (max(1, int(size * 0.2)), max(1, int(size * 0.11))),
@@ -390,16 +403,16 @@ def draw_cute_heart(img, cx, cy, size, fill, outline, alpha=1.0, rot=0.0, face=T
         if face and size >= 15:
             eye_r = max(1, int(size * 0.09))
             for sx in (-1, 1):
-                bx, by = rot_pt(sx * size * 0.55, size * 0.30)       # pipi merona
+                bx, by = rot_pt(sx * size * 0.55, size * 0.30)
                 cv2.circle(p, (int(X + bx), int(Y + by)), max(1, int(size * 0.11)),
                            (150, 150, 255), -1, cv2.LINE_AA)
-                ex, ey = rot_pt(sx * size * 0.32, size * 0.08)       # mata
+                ex, ey = rot_pt(sx * size * 0.32, size * 0.08)
                 ex, ey = int(X + ex), int(Y + ey)
                 cv2.circle(p, (ex, ey), eye_r, DARK, -1, cv2.LINE_AA)
                 if size >= 24:
                     cv2.circle(p, (ex - eye_r // 3, ey - eye_r // 3),
                                max(1, eye_r // 3), (255, 255, 255), -1, cv2.LINE_AA)
-            mx, my = rot_pt(0, size * 0.28)                            # senyum
+            mx, my = rot_pt(0, size * 0.28)
             cv2.ellipse(p, (int(X + mx), int(Y + my)),
                         (max(1, int(size * 0.10)), max(1, int(size * 0.07))),
                         math.degrees(rot), 0, 180, DARK, max(1, int(size / 18)), cv2.LINE_AA)
@@ -433,14 +446,14 @@ class Hearts:
         for _ in range(count):
             fill, outline = random.choice(PALETTE)
             self.particles.append({
-                "kind": "heart" if random.random() < 0.7 else "spark",
+                "kind": "heart" if random.random() < 0.72 else "spark",
                 "x": cx + random.uniform(-60, 60) * scale,
                 "y": cy + random.uniform(-60, 60) * scale,
                 "vx": random.uniform(-1.2, 1.2) * scale,
-                "vy": random.uniform(-4, -2) * scale,
+                "vy": random.uniform(-4.2, -2.0) * scale,
                 "drag": 0.992,
-                "size": random.uniform(8, 20) * scale,
-                "life": random.uniform(1.0, 2.0),      # detik
+                "size": random.uniform(8, 21) * scale,
+                "life": random.uniform(1.0, 2.0),
                 "age": 0.0,
                 "phase": random.uniform(0, 6.28),
                 "rot": random.uniform(-0.3, 0.3),
@@ -449,17 +462,16 @@ class Hearts:
             })
 
     def burst(self, cx, cy, scale):
-        """Ledakan hati kecil + cincin saat gestur love baru dimulai."""
-        for i in range(16):
+        for i in range(18):
             fill, outline = random.choice(PALETTE)
-            a = i / 16 * 2 * math.pi + random.uniform(-0.2, 0.2)
-            sp = random.uniform(3.5, 8.0) * scale
+            a = i / 18 * 2 * math.pi + random.uniform(-0.2, 0.2)
+            sp = random.uniform(3.5, 8.5) * scale
             self.particles.append({
                 "kind": "heart" if i % 3 else "spark",
                 "x": cx, "y": cy,
                 "vx": math.cos(a) * sp, "vy": math.sin(a) * sp - 1.0 * scale,
                 "drag": 0.93,
-                "size": random.uniform(9, 17) * scale,
+                "size": random.uniform(9, 18) * scale,
                 "life": random.uniform(0.8, 1.4),
                 "age": 0.0,
                 "phase": random.uniform(0, 6.28),
@@ -470,7 +482,6 @@ class Hearts:
         self.rings.append([cx, cy, 0.0])
 
     def trigger(self, pts, scale, now):
-        """Panggil tiap frame. Ledakan hanya saat gestur baru mulai."""
         if pts:
             if now - self.last_active > 0.5:
                 for (x, y, _) in pts:
@@ -478,9 +489,8 @@ class Hearts:
             self.last_active = now
 
     def update_draw(self, frame, big_points, scale, now, dt):
-        k = dt * 30.0   # kecepatan awal dihitung per 1/30 detik -> sama di FPS berapa pun
+        k = dt * 30.0
 
-        # cincin yang melebar
         ring_alive = []
         for ring in self.rings:
             ring[2] += dt
@@ -511,8 +521,8 @@ class Hearts:
             p["vy"] *= p["drag"] ** k
             p["phase"] += 0.2 * k
 
-            pop = ease_out_back(p["age"] / 0.18)            # muncul membal
-            fade = min(1.0, left / 0.45)                    # memudar di akhir
+            pop = ease_out_back(p["age"] / 0.18)
+            fade = min(1.0, left / 0.45)
             s = p["size"] * pop * (0.6 + 0.4 * fade)
             if p["kind"] == "heart":
                 draw_cute_heart(frame, p["x"], p["y"], s, p["fill"], p["outline"],
@@ -524,7 +534,6 @@ class Hearts:
             alive.append(p)
         self.particles = alive
 
-        # hati besar berdenyut di atas tangan, dengan cahaya lembut
         for (bx, by) in big_points:
             pulse = 1 + 0.12 * math.sin(now * 9)
             size = 28 * scale * pulse
@@ -538,14 +547,13 @@ class Hearts:
                              cy + math.sin(a) * 45 * scale, 7 * scale, (255, 255, 255))
 
 
-# ------------------------------------------------- efek: hujan + petir ------
 class Rain:
     SPLASH_MAX = 160
     DROP_MAX = 1400
 
     def __init__(self):
-        self.drops = []      # [x, y, speed, panjang, y_mendarat, kedalaman]
-        self.splashes = []   # [x, y, umur, kedalaman]
+        self.drops = []
+        self.splashes = []
         self.intensity = 0.0
         self.next_bolt = 0.0
         self.bolt = None
@@ -591,7 +599,7 @@ class Rain:
             k = 1.0 if idx == 0 else 0.6
             n = max(1, len(pts) - 1)
             for i in range(n):
-                taper = 1.0 - 0.55 * i / n          # makin ke bawah makin tipis
+                taper = 1.0 - 0.55 * i / n
                 a, b = pts[i], pts[i + 1]
                 for col, wd in (((200, 120, 40), 11), ((255, 200, 130), 5), ((255, 255, 255), 2)):
                     t = max(1, int(wd * S * k * taper))
@@ -615,7 +623,7 @@ class Rain:
             for _ in range(cnt):
                 if len(self.drops) >= self.DROP_MAX:
                     break
-                depth = random.random()             # 0 = jauh, 1 = dekat
+                depth = random.random()
                 self.drops.append([
                     random.uniform(0, w * 1.1), -20.0,
                     (13 + 20 * depth + random.uniform(-2, 2)) * S,
@@ -628,15 +636,12 @@ class Rain:
                 self.next_bolt = now + random.uniform(0.7, 2.0) / power
         self.was_active = active
 
-        # langit menggelap kebiruan + tepi layar menggelap (vignette)
         if I > 0.02:
-            frame = cv2.convertScaleAbs(frame, alpha=1 - 0.42 * I,
-                                        beta=0)
+            frame = cv2.convertScaleAbs(frame, alpha=1 - 0.42 * I, beta=0)
             frame = cv2.add(frame, (70 * 0.42 * I, 40 * 0.42 * I, 15 * 0.42 * I, 0))
             vig = cv2.convertScaleAbs(self.vignette(w, h), alpha=I, beta=255 * (1 - I))
             frame = cv2.multiply(frame, vig, scale=1 / 255.0)
 
-        # tetes hujan: dekat = panjang & terang, jauh = pendek & redup
         streak = np.zeros_like(frame)
         alive = []
         for d in self.drops:
@@ -655,7 +660,6 @@ class Rain:
             alive.append(d)
         self.drops = alive
 
-        # cipratan di "lantai" (makin dekat makin besar)
         sp_alive = []
         for sp in self.splashes:
             sp[2] += dt
@@ -675,15 +679,14 @@ class Rain:
         self.splashes = sp_alive
         frame = cv2.add(frame, streak)
 
-        # petir
         age = now - self.bolt_time
         if self.bolt is not None and age < 0.45:
-            if age < 0.18:                          # layar bergetar sebentar
+            if age < 0.18:
                 amp = 7 * S * (1 - age / 0.18)
                 M = np.float32([[1, 0, random.uniform(-1, 1) * amp],
                                 [0, 1, random.uniform(-1, 1) * amp]])
                 frame = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
-            if age < 0.2 and not (0.09 < age < 0.12):  # sedikit berkedip
+            if age < 0.2 and not (0.09 < age < 0.12):
                 frame = cv2.add(frame, self.render_bolt(w, h, S))
                 ex, ey = self.bolt[0][-1]
                 add_glow(frame, ex, ey, 120 * S, (255, 220, 180), 0.8 * (1 - age / 0.2))
@@ -695,7 +698,6 @@ class Rain:
         return frame
 
 
-# ----------------------------------------- efek: disko + laser di belakang ---
 LASER_COLORS = [(0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255)]
 
 
@@ -704,7 +706,7 @@ def draw_disco_ball(img, cx, cy, r, t, S):
     cv2.line(img, (cx, 0), (cx, cy - r), (210, 210, 210), max(1, int(S)), cv2.LINE_AA)
     cv2.circle(img, (cx, cy), r, (140, 140, 140), -1, cv2.LINE_AA)
     cv2.circle(img, (cx - r // 3, cy - r // 3), int(r * 0.6), (205, 205, 205), -1, cv2.LINE_AA)
-    for lat in (-0.6, -0.3, 0.0, 0.3, 0.6):          # garis petak-petak cermin
+    for lat in (-0.6, -0.3, 0.0, 0.3, 0.6):
         dy = r * lat
         hc = math.sqrt(max(0.0, r * r - dy * dy))
         cv2.line(img, (int(cx - hc), int(cy + dy)), (int(cx + hc), int(cy + dy)),
@@ -716,7 +718,7 @@ def draw_disco_ball(img, cx, cy, r, t, S):
             hc = math.sqrt(max(0.0, r * r - dx * dx))
             cv2.line(img, (int(cx + dx), int(cy - hc)), (int(cx + dx), int(cy + hc)),
                      (80, 80, 80), 1, cv2.LINE_AA)
-    for _ in range(5):                                # kilau acak
+    for _ in range(5):
         a = random.uniform(0, 2 * math.pi)
         rr = random.uniform(0, r * 0.85)
         cv2.circle(img, (int(cx + math.cos(a) * rr), int(cy + math.sin(a) * rr)),
@@ -735,7 +737,6 @@ class Disco:
         self._grad_size = None
 
     def gradient(self, w, h):
-        """Sorot lampu memudar ke bawah supaya terasa seperti cahaya sungguhan."""
         if self._grad_size != (w, h):
             col = np.linspace(255, 120, h).astype(np.uint8)
             g = np.repeat(col[:, None], w, axis=1)
@@ -746,7 +747,7 @@ class Disco:
     def draw_lasers(self, img, w, h, t, power, S):
         emitters = [(0.0, 0.0), (1.0, 0.0), (0.5, 0.0)]
         if power >= 2:
-            emitters += [(0.25, 0.0), (0.75, 0.0)]  # 2 tangan = laser lebih banyak
+            emitters += [(0.25, 0.0), (0.75, 0.0)]
         cx, cy = w / 2, h * 0.6
         length = 2 * math.hypot(w, h)
         for ei, (ex, ey) in enumerate(emitters):
@@ -772,12 +773,10 @@ class Disco:
             return frame
         t = now
         beat = (t * DISCO_BEAT) % 1.0
-        pulse = (1.0 - beat) ** 3          # 1 tepat di ketukan, lalu meredup
+        pulse = (1.0 - beat) ** 3
 
-        # latar belakang digelapkan ala klub
         bg = cv2.convertScaleAbs(frame, alpha=0.36)
 
-        # sorot lampu + bola cahaya yang berputar
         layer = np.zeros_like(frame)
         n = 7
         for i in range(n):
@@ -799,7 +798,6 @@ class Disco:
         layer = cv2.add(layer, glow(layer, 5))
         bg = cv2.add(bg, cv2.convertScaleAbs(layer, alpha=0.5 + 0.35 * pulse))
 
-        # equalizer + laser (digambar di latar, jadi berada di BELAKANG badan)
         fx = np.zeros_like(frame)
         bw = w / self.BARS
         for i in range(self.BARS):
@@ -815,30 +813,25 @@ class Disco:
         self.draw_lasers(fx, w, h, t, power, S)
         bg = cv2.add(bg, cv2.add(fx, glow(fx, 4)))
 
-        # bola disko di atas
         add_glow(bg, w / 2, 34 * S, 80 * S, (255, 255, 255), 0.45 + 0.4 * pulse)
         draw_disco_ball(bg, w / 2, 34 * S, 20 * S, t, S)
 
-        # strobo mengikuti ketukan
         if beat < 0.08:
             bg = cv2.convertScaleAbs(bg, alpha=0.82, beta=255 * 0.18)
 
-        # kilauan
         for _ in range(20):
             cv2.circle(bg, (random.randint(0, w - 1), random.randint(0, h - 1)),
                        random.randint(1, 3), (255, 255, 255), -1)
 
-        # badan di depan, kena cahaya warna-warni, tepinya berpendar (rim light)
         out = bg
         if mask is not None:
-            # semua hitungan mask dibuat di resolusi kecil supaya ringan
             m = cv2.resize(mask.astype(np.float32), (max(8, w // 4), max(8, h // 4)),
                            interpolation=cv2.INTER_AREA)
             if self.mask is None or self.mask.shape != m.shape:
                 self.mask = m
             else:
-                self.mask = cv2.addWeighted(self.mask, 0.45, m, 0.55, 0)  # kurangi kedip
-            soft = np.clip((self.mask - 0.35) / 0.3, 0, 1)                # tepi lembut
+                self.mask = cv2.addWeighted(self.mask, 0.45, m, 0.55, 0)
+            soft = np.clip((self.mask - 0.35) / 0.3, 0, 1)
             outer = cv2.GaussianBlur(soft, (0, 0), 2.5)
             halo = np.clip(outer * 1.5, 0, 1) * (1 - soft)
             col = np.array(hue_color(t * 90 + 60), np.float32) * (0.55 + 0.45 * pulse)
@@ -855,9 +848,206 @@ class Disco:
         return cv2.addWeighted(frame, 1 - I, out, I, 0)
 
 
-# ------------------------------------------------------------- tampilan ---
+class FingerMagic:
+    def __init__(self):
+        self.particles = []
+        self.shockwaves = []
+        self.trails = {}
+        self.last_burst = {}
+
+    def add_particle(self, x, y, vx, vy, size, life, col1, col2, kind="orb", drag=0.96, grav=0.0):
+        if len(self.particles) > 650:
+            return
+        self.particles.append({
+            "x": x, "y": y, "vx": vx, "vy": vy,
+            "size": size, "life": life, "age": 0.0,
+            "col1": col1, "col2": col2, "kind": kind,
+            "drag": drag, "grav": grav,
+            "phase": random.uniform(0, 6.28),
+            "ang": random.uniform(0, 6.28)
+        })
+
+    def trigger_shockwave(self, key, x, y, color, max_r, now):
+        if now - self.last_burst.get(key, -10) > 0.65:
+            self.shockwaves.append({"x": x, "y": y, "age": 0.0, "dur": 0.55, "col": color, "max_r": max_r})
+            self.last_burst[key] = now
+
+    def emit_fire(self, x, y, S, count=4):
+        for _ in range(count):
+            a = random.uniform(-math.pi * 0.8, -math.pi * 0.2)
+            sp = random.uniform(1.5, 5.0) * S
+            self.add_particle(
+                x + random.uniform(-10, 10) * S,
+                y + random.uniform(-6, 6) * S,
+                math.cos(a) * sp, math.sin(a) * sp - 2.0 * S,
+                random.uniform(7, 16) * S, random.uniform(0.35, 0.75),
+                (255, 255, 200), (20, 80, 255), kind="fire", drag=0.95, grav=-0.12 * S
+            )
+
+    def emit_ice(self, x, y, S, count=4):
+        for _ in range(count):
+            a = random.uniform(0, 2 * math.pi)
+            sp = random.uniform(1.0, 4.2) * S
+            self.add_particle(
+                x + random.uniform(-12, 12) * S,
+                y + random.uniform(-12, 12) * S,
+                math.cos(a) * sp, math.sin(a) * sp + 0.8 * S,
+                random.uniform(5, 11) * S, random.uniform(0.5, 1.1),
+                (255, 255, 255), (255, 210, 90), kind="crystal", drag=0.94, grav=0.06 * S
+            )
+
+    def emit_neon_trail(self, key, x, y, S, now):
+        pts = self.trails.setdefault(key, [])
+        pts.append((x, y, now, hue_color(now * 160)))
+        if len(pts) > 22:
+            pts.pop(0)
+
+    def draw_shield(self, frame, cx, cy, r, now, S):
+        r = max(20, r)
+        add_glow(frame, cx, cy, r * 1.45, (255, 190, 60), 0.45)
+
+        def fn(p, ox, oy):
+            X, Y = int(cx + ox), int(cy + oy)
+            for ring_i, mult in enumerate((1.0, 0.76, 0.52)):
+                rr = int(r * mult)
+                col = (255, 230, 110) if ring_i != 1 else (120, 220, 255)
+                cv2.circle(p, (X, Y), rr, col, max(1, int(2 * S)), cv2.LINE_AA)
+                segs = 6 + ring_i * 6
+                rot = now * (1.8 if ring_i % 2 == 0 else -2.4)
+                for s in range(segs):
+                    ang = rot + s * (2 * math.pi / segs)
+                    p1 = (int(X + math.cos(ang) * rr * 0.88), int(Y + math.sin(ang) * rr * 0.88))
+                    p2 = (int(X + math.cos(ang) * rr * 1.06), int(Y + math.sin(ang) * rr * 1.06))
+                    cv2.line(p, p1, p2, (255, 255, 255), max(1, int(1.5 * S)), cv2.LINE_AA)
+            pts = []
+            for i in range(6):
+                ang = now * 1.2 + i * math.pi / 3
+                pts.append([int(X + math.cos(ang) * r * 0.76), int(Y + math.sin(ang) * r * 0.76)])
+            cv2.polylines(p, [np.array(pts, np.int32)], True, (255, 255, 220), max(1, int(1.5 * S)), cv2.LINE_AA)
+
+        pad = r * 1.2
+        draw_alpha(frame, cx - pad, cy - pad, cx + pad, cy + pad, 0.85, fn)
+
+    def draw_energy_orb(self, frame, cx, cy, r, now, S, col_core=(255, 255, 255), col_outer=(255, 180, 40)):
+        pulse = 1.0 + 0.14 * math.sin(now * 18)
+        rr = r * pulse
+        add_glow(frame, cx, cy, rr * 2.6, col_outer, 0.85)
+        add_glow(frame, cx, cy, rr * 1.2, col_core, 0.95)
+        for i in range(6):
+            a0 = now * 7 + i * 1.05
+            pts = []
+            for step in range(6):
+                rad = rr * (0.3 + step * 0.22)
+                ang = a0 + math.sin(now * 15 + step + i) * 0.45
+                pts.append((int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * rad)))
+            cv2.polylines(frame, [np.array(pts, np.int32)], False, col_core, max(1, int(2 * S)), cv2.LINE_AA)
+        cv2.circle(frame, (int(cx), int(cy)), max(4, int(rr * 0.42)), (255, 255, 255), -1, cv2.LINE_AA)
+
+    def draw_spider_web(self, frame, x0, y0, x1, y1, now, S):
+        dx, dy = x1 - x0, y1 - y0
+        dist_len = math.hypot(dx, dy)
+        if dist_len < 10:
+            return
+        nx, ny = -dy / dist_len, dx / dist_len
+        for strand in (-1, 0, 1):
+            pts = []
+            steps = 14
+            for i in range(steps + 1):
+                t = i / steps
+                wave = math.sin(t * math.pi * 3 + now * 10 + strand) * 7 * S * math.sin(t * math.pi)
+                offset = strand * 8 * S * math.sin(t * math.pi) + wave
+                px = x0 + dx * t + nx * offset
+                py = y0 + dy * t + ny * offset
+                pts.append((int(px), int(py)))
+            col = (255, 255, 255) if strand == 0 else (235, 220, 255)
+            thick = max(1, int((2.5 if strand == 0 else 1.2) * S))
+            cv2.polylines(frame, [np.array(pts, np.int32)], False, col, thick, cv2.LINE_AA)
+
+    def draw_laser_beam(self, frame, x0, y0, x1, y1, color, now, S):
+        add_glow(frame, x0, y0, 24 * S, color, 0.8)
+        add_glow(frame, x1, y1, 35 * S, color, 0.9)
+        cv2.line(frame, (int(x0), int(y0)), (int(x1), int(y1)), color, max(2, int(9 * S)), cv2.LINE_AA)
+        cv2.line(frame, (int(x0), int(y0)), (int(x1), int(y1)), (255, 255, 255), max(1, int(3 * S)), cv2.LINE_AA)
+        for _ in range(3):
+            t = random.random()
+            px = x0 + (x1 - x0) * t + random.uniform(-6, 6) * S
+            py = y0 + (y1 - y0) * t + random.uniform(-6, 6) * S
+            draw_sparkle(frame, px, py, random.uniform(4, 9) * S, (255, 255, 255), 0.9)
+
+    def draw_claw_slashes(self, frame, tips, dir_vec, now, S):
+        ux, uy = dir_vec
+        for tx, ty in tips:
+            x1 = tx + ux * 95 * S
+            y1 = ty + uy * 95 * S
+            pts = np.array([
+                [int(tx - uy * 5 * S), int(ty + ux * 5 * S)],
+                [int(x1), int(y1)],
+                [int(tx + uy * 5 * S), int(ty - ux * 5 * S)]
+            ], np.int32)
+            cv2.fillPoly(frame, [pts], (90, 220, 255), cv2.LINE_AA)
+            cv2.line(frame, (int(tx), int(ty)), (int(x1), int(y1)), (255, 255, 255), max(1, int(2 * S)), cv2.LINE_AA)
+            add_glow(frame, tx, ty, 20 * S, (60, 190, 255), 0.6)
+
+    def update_draw(self, frame, now, dt, S):
+        k = dt * 30.0
+
+        for key in list(self.trails.keys()):
+            pts = [p for p in self.trails[key] if now - p[2] < 0.45]
+            self.trails[key] = pts
+            if len(pts) >= 2:
+                for i in range(1, len(pts)):
+                    age_ratio = 1.0 - (now - pts[i][2]) / 0.45
+                    thick = max(1, int(8 * S * age_ratio))
+                    cv2.line(frame, (int(pts[i - 1][0]), int(pts[i - 1][1])),
+                             (int(pts[i][0]), int(pts[i][1])), pts[i][3], thick, cv2.LINE_AA)
+                    if i == len(pts) - 1:
+                        add_glow(frame, pts[i][0], pts[i][1], 24 * S, pts[i][3], 0.8)
+
+        sw_alive = []
+        for sw in self.shockwaves:
+            sw["age"] += dt
+            t = sw["age"] / sw["dur"]
+            if t >= 1.0:
+                continue
+            sw_alive.append(sw)
+            r = sw["max_r"] * (1 - (1 - t) ** 3)
+            thick = max(1, int(5 * S * (1 - t)))
+
+            def fn(p, ox, oy, sw=sw, r=r, thick=thick):
+                cv2.circle(p, (int(sw["x"] + ox), int(sw["y"] + oy)), int(r), sw["col"], thick, cv2.LINE_AA)
+
+            draw_alpha(frame, sw["x"] - r - 6, sw["y"] - r - 6,
+                       sw["x"] + r + 6, sw["y"] + r + 6, 0.85 * (1 - t), fn)
+        self.shockwaves = sw_alive
+
+        alive = []
+        for p in self.particles:
+            p["age"] += dt
+            if p["age"] >= p["life"]:
+                continue
+            t = p["age"] / p["life"]
+            p["x"] += p["vx"] * k
+            p["y"] += p["vy"] * k
+            p["vx"] *= p["drag"] ** k
+            p["vy"] = p["vy"] * (p["drag"] ** k) + p["grav"] * k
+            p["ang"] += 0.15 * k
+
+            col = mix_color(p["col1"], p["col2"], t)
+            alpha = 1.0 - t ** 1.6
+            sz = p["size"] * (1.0 - 0.5 * t)
+
+            if p["kind"] == "fire":
+                add_glow(frame, p["x"], p["y"], sz * 1.4, col, 0.45 * alpha)
+                cv2.circle(frame, (int(p["x"]), int(p["y"])), max(1, int(sz * 0.55)), col, -1, cv2.LINE_AA)
+            elif p["kind"] == "crystal":
+                draw_sparkle(frame, p["x"], p["y"], sz, col, alpha)
+            else:
+                cv2.circle(frame, (int(p["x"]), int(p["y"])), max(1, int(sz * 0.5)), col, -1, cv2.LINE_AA)
+            alive.append(p)
+        self.particles = alive
+
+
 def hands_glow(frame, items, S):
-    """Cahaya di sekitar tangan yang sedang membuat gestur (satu blur untuk semua tangan)."""
     if not items:
         return
     h, w = frame.shape[:2]
@@ -870,7 +1060,6 @@ def hands_glow(frame, items, S):
 
 
 def draw_hand(frame, lm, S, color):
-    """Rangka tangan gaya sendiri: tepi gelap + warna sesuai gestur."""
     h, w = frame.shape[:2]
     pts = [(int(p.x * w), int(p.y * h)) for p in lm]
     for a, b in HAND_LINES:
@@ -884,7 +1073,6 @@ def draw_hand(frame, lm, S, color):
 
 
 def draw_label(frame, text, sub, x, y, color, S):
-    """Label bulat di bawah pergelangan tangan + nama jari yang terangkat."""
     h, w = frame.shape[:2]
     sc = 0.5 * S
     tw = text_w(text, sc)
@@ -918,36 +1106,52 @@ def icon_star(img, cx, cy, s, color):
     cv2.fillPoly(img, [pts], color, cv2.LINE_AA)
 
 
+def icon_flame(img, cx, cy, s, color):
+    pts = np.array([
+        [cx, cy - s], [cx + s * 0.65, cy], [cx + s * 0.35, cy + s],
+        [cx - s * 0.35, cy + s], [cx - s * 0.65, cy]
+    ]).astype(np.int32)
+    cv2.fillPoly(img, [pts], color, cv2.LINE_AA)
+
+
+def icon_shield(img, cx, cy, s, color):
+    cv2.circle(img, (int(cx), int(cy)), int(s * 0.85), color, 2, cv2.LINE_AA)
+    cv2.circle(img, (int(cx), int(cy)), int(s * 0.45), color, 1, cv2.LINE_AA)
+
+
 CHIPS = [
-    ("heart", "Love", "jari hati / 2 tangan", PINK, icon_heart),
-    ("rain", "Hujan", "jempol ke bawah", SKY, icon_bolt),
+    ("heart", "Love", "hati 1/2 tangan", PINK, icon_heart),
+    ("rain", "Badai", "jempol bawah", SKY, icon_bolt),
     ("disco", "Disko", "gestur metal", MAGENTA, icon_star),
+    ("fire", "Api/Es", "telunjuk / peace", FIRE_ORANGE, icon_flame),
+    ("magic", "Sihir", "5 jari / kepal / OK", GOLD, icon_shield),
 ]
 
 
 def draw_hud(frame, S, active, show_help, fps, toast_text, toast_alpha):
     h, w = frame.shape[:2]
-    pad, gap = int(8 * S), int(6 * S)
-    ch = int(36 * S)
-    cw = (w - 2 * pad - 2 * gap) // 3
+    pad, gap = int(6 * S), int(5 * S)
+    ch = int(34 * S)
+    cols = len(CHIPS)
+    cw = (w - 2 * pad - (cols - 1) * gap) // cols
     y0 = h - pad - ch - (int(16 * S) if show_help else 0)
     for i, (key, name, hint, color, icon) in enumerate(CHIPS):
         x0 = pad + i * (cw + gap)
         on = active.get(key, False)
         if on:
-            panel(frame, x0, y0, x0 + cw, y0 + ch, r=int(10 * S),
+            panel(frame, x0, y0, x0 + cw, y0 + ch, r=int(9 * S),
                   color=mix_color(color, (25, 15, 30), 0.55), alpha=0.88, border=color)
         else:
-            panel(frame, x0, y0, x0 + cw, y0 + ch, r=int(10 * S), alpha=0.5)
+            panel(frame, x0, y0, x0 + cw, y0 + ch, r=int(9 * S), alpha=0.5)
         icon_col = color if on else mix_color(color, (110, 110, 110), 0.6)
-        icon(frame, x0 + int(18 * S), y0 + ch // 2, 8 * S, icon_col)
-        put_text(frame, name, (x0 + int(34 * S), y0 + int(15 * S)), 0.5 * S,
+        icon(frame, x0 + int(15 * S), y0 + ch // 2, 7 * S, icon_col)
+        put_text(frame, name, (x0 + int(28 * S), y0 + int(14 * S)), 0.44 * S,
                  (255, 255, 255) if on else (185, 185, 185))
-        put_text(frame, hint, (x0 + int(34 * S), y0 + int(29 * S)), 0.36 * S,
+        put_text(frame, hint, (x0 + int(28 * S), y0 + int(27 * S)), 0.32 * S,
                  (235, 235, 235) if on else (150, 150, 150))
     if show_help:
         put_text(frame, "f=layar penuh  +/-=ukuran  c=kamera  s=rangka  p=foto  h=bantuan  q=keluar",
-                 (pad + 2, h - pad - int(2 * S)), 0.4 * S, (210, 210, 210))
+                 (pad + 2, h - pad - int(2 * S)), 0.38 * S, (210, 210, 210))
         put_text(frame, f"{fps:.0f} FPS", (int(10 * S), int(20 * S)), 0.45 * S, (210, 255, 210))
     if toast_text and toast_alpha > 0.02:
         tw = text_w(toast_text, 0.5 * S)
@@ -958,22 +1162,34 @@ def draw_hud(frame, S, active, show_help, fps, toast_text, toast_alpha):
             put_text(frame, toast_text, (x0 + int(14 * S), int(32 * S)), 0.5 * S, (255, 255, 255))
 
 
-GESTURE_COLORS = {"Love": PINK, "Love 2 tangan": PINK, "Jempol bawah": SKY}
+GESTURE_COLORS = {
+    "Love": PINK,
+    "Love 2 tangan": PINK,
+    "Jempol bawah": SKY,
+    "Api": FIRE_ORANGE,
+    "Es": ICE_CYAN,
+    "Perisai Sihir": GOLD,
+    "Bola Energi": FIRE_ORANGE,
+    "Jaring Laba-laba": VIOLET,
+    "Cakar Energi": GOLD,
+    "Laser Mata/Jari": MAGENTA,
+    "Portal": GOLD,
+    "Kamehameha": ICE_CYAN,
+    "Jempol Atas": MINT,
+}
 
 
-# ----------------------------------------------------------------- main ----
 def main():
     cap, cfg = select_camera()
     if cap is None:
-        print("Keluar.")
         return
 
-    rain, hearts, disco = Rain(), Hearts(), Disco()
+    rain, hearts, disco, magic = Rain(), Hearts(), Disco(), FingerMagic()
     smooth = Smoother()
     NEVER = -1e9
-    last_seen = {"rain": NEVER, "heart": NEVER, "disco": NEVER}
-    streak = {"rain": 0, "heart": 0, "disco": 0}
-    power = {"rain": 1, "heart": 1, "disco": 1}
+    last_seen = {"rain": NEVER, "heart": NEVER, "disco": NEVER, "fire": NEVER, "magic": NEVER}
+    streak = {"rain": 0, "heart": 0, "disco": 0, "fire": 0, "magic": 0}
+    power = {"rain": 1, "heart": 1, "disco": 1, "fire": 1, "magic": 1}
 
     display_width = DISPLAY_WIDTH
     need_resize = True
@@ -1021,10 +1237,9 @@ def main():
                 continue
             fails = 0
 
-            raw = cv2.flip(raw, 1)  # mode cermin
+            raw = cv2.flip(raw, 1)
             fh, fw = raw.shape[:2]
 
-            # gambar kecil untuk deteksi (ringan), gambar besar untuk ditampilkan
             small = fit_width(raw, PROCESS_WIDTH) if fw > PROCESS_WIDTH else raw
             frame = fit_width(raw, display_width)
             h, w = frame.shape[:2]
@@ -1039,14 +1254,16 @@ def main():
             rgb.flags.writeable = False
             res = hands.process(rgb)
 
-            counts = {"rain": 0, "heart": 0, "disco": 0}
-            heart_pts = []   # (x, y, jumlah hati yang muncul)
-            big_pts = []     # posisi hati besar
-            hand_info = []   # untuk digambar belakangan
+            counts = {"rain": 0, "heart": 0, "disco": 0, "fire": 0, "magic": 0}
+            heart_pts = []
+            big_pts = []
+            hand_info = []
+            active_actions = []
 
             if res.multi_hand_landmarks:
                 hand_list = [hd.landmark for hd in res.multi_hand_landmarks]
-                center = two_hand_heart(hand_list)  # cek love 2 tangan lebih dulu
+                center = two_hand_heart(hand_list)
+                kame = two_hand_kamehameha(hand_list) if not center else None
 
                 for i, hand in enumerate(res.multi_hand_landmarks):
                     lm = hand.landmark
@@ -1058,9 +1275,12 @@ def main():
                     if center:
                         counts["heart"] += 1
                         gesture = "Love 2 tangan"
+                    elif kame:
+                        counts["magic"] += 1
+                        gesture = "Kamehameha"
                     elif is_finger_heart(lm, up):
                         counts["heart"] += 1
-                        px, py = smooth(side_id, (lm[4].x + lm[8].x) / 2 * w,
+                        px, py = smooth(side_id + "_heart", (lm[4].x + lm[8].x) / 2 * w,
                                         (lm[4].y + lm[8].y) / 2 * h, now)
                         heart_pts.append((px, py, 2))
                         big_pts.append((px, py))
@@ -1071,22 +1291,80 @@ def main():
                     elif is_rock(lm, up):
                         counts["disco"] += 1
                         gesture = "Metal"
+                    elif is_spiderman(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Jaring Laba-laba"
+                        wx, wy = lm[9].x * w, lm[9].y * h
+                        ix, iy = lm[8].x * w, lm[8].y * h
+                        dx, dy = ix - lm[5].x * w, iy - lm[5].y * h
+                        norm = math.hypot(dx, dy) + 1e-6
+                        tx, ty = wx + (dx / norm) * 260 * S, wy + (dy / norm) * 260 * S
+                        active_actions.append(("web", (wx, wy, tx, ty)))
+                    elif is_ok_sign(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Portal"
+                        px, py = smooth(side_id + "_ok", (lm[4].x + lm[8].x) / 2 * w,
+                                        (lm[4].y + lm[8].y) / 2 * h, now)
+                        active_actions.append(("portal", (px, py)))
+                    elif is_open_palm(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Perisai Sihir"
+                        px, py = smooth(side_id + "_palm", lm[9].x * w, lm[9].y * h, now)
+                        rad = hand_size(lm) * w * 1.15
+                        active_actions.append(("shield", (px, py, rad)))
+                    elif is_fist(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Bola Energi"
+                        px, py = smooth(side_id + "_fist", lm[9].x * w, lm[9].y * h, now)
+                        active_actions.append(("orb", (px, py, side_id)))
+                    elif is_peace(lm, up):
+                        counts["fire"] += 1
+                        gesture = "Es"
+                        p1 = (lm[8].x * w, lm[8].y * h)
+                        p2 = (lm[12].x * w, lm[12].y * h)
+                        active_actions.append(("ice", (p1, p2)))
+                    elif is_point_up(lm, up):
+                        counts["fire"] += 1
+                        gesture = "Api"
+                        px, py = smooth(side_id + "_pt", lm[8].x * w, lm[8].y * h, now)
+                        active_actions.append(("fire", (px, py, side_id)))
+                    elif is_three_claw(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Cakar Energi"
+                        tips = [(lm[8].x * w, lm[8].y * h), (lm[12].x * w, lm[12].y * h), (lm[16].x * w, lm[16].y * h)]
+                        dx, dy = lm[12].x - lm[9].x, lm[12].y - lm[9].y
+                        norm = math.hypot(dx, dy) + 1e-6
+                        active_actions.append(("claw", (tips, (dx / norm, dy / norm))))
+                    elif is_shaka(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Laser Mata/Jari"
+                        p0 = (lm[4].x * w, lm[4].y * h)
+                        p1 = (lm[20].x * w, lm[20].y * h)
+                        active_actions.append(("laser", (p0, p1)))
+                    elif is_thumb_up(lm, up):
+                        counts["magic"] += 1
+                        gesture = "Jempol Atas"
+                        px, py = lm[4].x * w, lm[4].y * h
+                        active_actions.append(("gold", (px, py)))
+
                     hand_info.append((lm, side_id, up, gesture))
 
                 if center:
                     cxp, cyp = smooth("dua", center[0] * w, center[1] * h, now)
                     heart_pts.append((cxp, cyp, 4))
                     big_pts.append((cxp, cyp))
+                elif kame:
+                    kx, ky = smooth("kame", kame[0] * w, kame[1] * h, now)
+                    active_actions.append(("kame", (kx, ky, kame[2])))
 
             for k, c in counts.items():
                 streak[k] = streak[k] + 1 if c > 0 else 0
                 if streak[k] >= MIN_FRAMES:
                     last_seen[k] = now
-                    power[k] = min(2, c)  # 2 tangan = efek lebih heboh
+                    power[k] = min(2, c)
             if streak["heart"] < MIN_FRAMES:
                 heart_pts, big_pts = [], []
 
-            # segmentasi badan hanya dihitung saat disko aktif (supaya ringan)
             mask = None
             if now - last_seen["disco"] < HOLD_TIME or disco.intensity > 0.05:
                 try:
@@ -1094,13 +1372,44 @@ def main():
                 except Exception:
                     mask = None
 
-            # terapkan efek latar
             frame = rain.update_draw(frame, now - last_seen["rain"] < HOLD_TIME,
                                      power["rain"], now, dt)
             frame = disco.update_draw(frame, now - last_seen["disco"] < HOLD_TIME,
                                       power["disco"], mask, now, dt)
 
-            # rangka tangan + label (di atas efek latar, di bawah hati)
+            for act_type, data in active_actions:
+                if act_type == "shield":
+                    magic.draw_shield(frame, data[0], data[1], data[2], now, S)
+                elif act_type == "portal":
+                    magic.draw_shield(frame, data[0], data[1], 32 * S, now * 1.8, S)
+                    magic.emit_ice(data[0], data[1], S, count=2)
+                elif act_type == "orb":
+                    magic.draw_energy_orb(frame, data[0], data[1], 24 * S, now, S)
+                    magic.trigger_shockwave(data[2] + "_orb", data[0], data[1], (100, 210, 255), 110 * S, now)
+                elif act_type == "kame":
+                    rad = max(28, 36 * data[2]) * S
+                    magic.draw_energy_orb(frame, data[0], data[1], rad, now, S,
+                                          col_core=(255, 255, 255), col_outer=(255, 220, 70))
+                elif act_type == "fire":
+                    magic.emit_fire(data[0], data[1], S, count=5)
+                    magic.emit_neon_trail(data[2] + "_trail", data[0], data[1], S, now)
+                elif act_type == "ice":
+                    magic.emit_ice(data[0][0], data[0][1], S, count=3)
+                    magic.emit_ice(data[1][0], data[1][1], S, count=3)
+                    cv2.line(frame, (int(data[0][0]), int(data[0][1])),
+                             (int(data[1][0]), int(data[1][1])), (255, 245, 180), max(1, int(2 * S)), cv2.LINE_AA)
+                elif act_type == "web":
+                    magic.draw_spider_web(frame, data[0], data[1], data[2], data[3], now, S)
+                elif act_type == "claw":
+                    magic.draw_claw_slashes(frame, data[0], data[1], now, S)
+                elif act_type == "laser":
+                    magic.draw_laser_beam(frame, data[0][0], data[0][1], data[1][0], data[1][1], MAGENTA, now, S)
+                elif act_type == "gold":
+                    add_glow(frame, data[0], data[1], 30 * S, GOLD, 0.75)
+                    draw_sparkle(frame, data[0], data[1] - 18 * S, 12 * S, (255, 255, 220), 0.95)
+
+            magic.update_draw(frame, now, dt, S)
+
             if show_skeleton:
                 colors = []
                 for lm, side_id, up, gesture in hand_info:
@@ -1114,7 +1423,6 @@ def main():
                     names = ", ".join(FINGER_NAMES[j] for j, v in enumerate(up) if v)
                     draw_label(frame, text, names, lm[0].x * w, lm[0].y * h + 22 * S, color, S)
 
-            # hati: ledakan saat mulai, lalu semburan teratur dengan jumlah dibatasi
             hearts.trigger(heart_pts, S, now)
             if (heart_pts and now >= next_heart
                     and len(hearts.particles) < HEART_MAX_PARTICLES):
@@ -1123,14 +1431,12 @@ def main():
                 next_heart = now + HEART_SPAWN_INTERVAL
             hearts.update_draw(frame, big_pts, S, now, dt)
 
-            # foto (tanpa teks bantuan)
             if shot_pending:
                 name = datetime.now().strftime("hand_effects_%Y%m%d_%H%M%S.png")
                 saved = cv2.imwrite(name, frame)
                 toast = (f"Foto tersimpan: {name}" if saved else "Gagal menyimpan foto", now)
                 shot_pending = False
 
-            # HUD
             hold = max(HOLD_TIME, 0.25)
             active = {k: now - last_seen[k] < hold for k in last_seen}
             t_alpha = max(0.0, min(1.0, (2.5 - (now - toast[1])) / 0.5))
@@ -1166,7 +1472,7 @@ def main():
                 show_help = not show_help
             elif key == ord("p"):
                 shot_pending = True
-            elif key == ord("c"):  # buka lagi menu pilih kamera
+            elif key == ord("c"):
                 if not change_camera():
                     return
                 prev = time.perf_counter()
